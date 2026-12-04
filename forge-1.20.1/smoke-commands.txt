@@ -74,4 +74,33 @@ ae2federation ports 2 100 5
 #expect ControllerBlockEntity
 #expect DriveBlockEntity
 fill 1 100 5 3 100 5 air destroy
+# Part 4: your setup. A Router between two AE2 networks (a controller and a drive each), a creative energy cell on the provider side;
+# set the three rules from the console and read what each backend says. Informational: this is how a rule that is on but does nothing gets diagnosed.
+setblock 1 100 8 ae2:controller
+setblock 2 100 8 ae2:drive
+setblock 3 100 8 ae2federation:router
+setblock 4 100 8 ae2:controller
+setblock 5 100 8 ae2:drive
+setblock 6 100 8 ae2:creative_energy_cell
+say tick
+say tick
+say tick
+say tick
+say tick
+say tick
+ae2federation ports 3 100 8
+ae2federation identity 2 100 8
+ae2federation identity 5 100 8
+ae2federation domains
+ae2federation share 2 100 8 5 100 8 storage on
+ae2federation share 2 100 8 5 100 8 crafting on
+ae2federation share 2 100 8 5 100 8 me_power on
+say tick
+say tick
+say tick
+say tick
+ae2federation status 2 100 8 5 100 8
+ae2federation identity 2 100 8
+ae2federation identity 5 100 8
+fill 1 100 8 6 100 8 air destroy
 forceload remove all

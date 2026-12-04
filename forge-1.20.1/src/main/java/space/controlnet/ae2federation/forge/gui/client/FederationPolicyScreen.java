@@ -34,7 +34,7 @@ import space.controlnet.ae2federation.policy.RuleMode;
  */
 public final class FederationPolicyScreen extends AbstractContainerScreen<FederationPolicyMenu> {
     private static final int WIDTH = 300;
-    private static final int HEIGHT = 210;
+    private static final int HEIGHT = 216;
     private static final int BACKGROUND = 0xE0101018;
     private static final int PANEL = 0xFF23232E;
 
@@ -77,11 +77,9 @@ public final class FederationPolicyScreen extends AbstractContainerScreen<Federa
         graphics.fill(x + 4, y + 4, x + WIDTH - 4, y + HEIGHT - 4, PANEL);
         graphics.drawString(font, Component.literal("Federation Domain"), x + 10, y + 9, 0xFFFFFF, true);
 
-        var lines = font.split(Component.literal(menu.status().isBlank() ? "..." : menu.status()), WIDTH - 24);
-        int textY = y + 22;
-        for (int i = 0; i < Math.min(2, lines.size()); i++) {
-            graphics.drawString(font, lines.get(i), x + 10, textY, 0xB8C0D0, false);
-            textY += 10;
+        var lines = font.split(Component.literal(menu.status().isBlank() ? "Ready" : menu.status().strip()), WIDTH - 24);
+        if (!lines.isEmpty()) {
+            graphics.drawString(font, lines.get(0), x + 10, y + 21, 0xB8C0D0, false);
         }
 
         var consumerChoices = choices("consumer");
@@ -90,18 +88,14 @@ public final class FederationPolicyScreen extends AbstractContainerScreen<Federa
         String consumerId = text(selected, "consumer");
         String providerId = text(selected, "provider");
         if (consumerChoices.isEmpty() || consumerId.isEmpty()) {
-            drawUnconfirmed(graphics, x + 10, y + 52, mouseX, mouseY, consumerChoices);
+            drawUnconfirmed(graphics, x + 10, y + 38, mouseX, mouseY, consumerChoices);
         } else {
-            drawSelector(graphics, x + 10, y + 52, mouseX, mouseY, "A network that uses:", consumerChoices, consumerId, "consumer");
-            drawSelector(graphics, x + 10, y + 74, mouseX, mouseY, "the resources of:", providerChoices, providerId, "provider");
-            drawRules(graphics, x + 10, y + 100, mouseX, mouseY, consumerId, providerId);
+            drawSelector(graphics, x + 10, y + 36, mouseX, mouseY, "A network that uses:", consumerChoices, consumerId, "consumer");
+            drawSelector(graphics, x + 10, y + 56, mouseX, mouseY, "the resources of:", providerChoices, providerId, "provider");
+            drawRules(graphics, x + 10, y + 80, mouseX, mouseY, consumerId, providerId);
         }
 
-        graphics.drawString(font, Component.literal("Power: " + menu.power()), x + 10, y + HEIGHT - 38, 0x7CDB7C, false);
-        var overview = font.split(Component.literal(menu.overview().replace('\n', ' ')), WIDTH - 24);
-        if (!overview.isEmpty()) {
-            graphics.drawString(font, overview.get(0), x + 10, y + HEIGHT - 26, 0x8890A0, false);
-        }
+        graphics.drawString(font, Component.literal("Power: " + menu.power()), x + 10, y + HEIGHT - 26, 0x7CDB7C, false);
         graphics.drawString(font, "Left click: next    Right click: previous", x + 10, y + HEIGHT - 14, 0x667080, false);
     }
 
@@ -170,8 +164,6 @@ public final class FederationPolicyScreen extends AbstractContainerScreen<Federa
     }
 
     private void drawRules(GuiGraphics graphics, int x, int y, int mouseX, int mouseY, String consumerId, String providerId) {
-        graphics.drawString(font, "Rules", x, y, 0xFFFFFF, true);
-        y += 12;
         for (var capability : PolicyCapability.values()) {
             var mode = modeOf(consumerId, providerId, capability);
             graphics.drawString(font, capabilityName(capability), x, y + 5, 0xD0D4E0, false);
@@ -186,8 +178,37 @@ public final class FederationPolicyScreen extends AbstractContainerScreen<Federa
             graphics.fill(boxX, y, boxX + 170, y + 16, hovered ? 0xFF2B2B38 : 0xFF15151C);
             graphics.drawString(font, state, boxX + 6, y + 4, color, false);
             hits.add(new Hit(boxX, y, boxX + 170, y + 16, click -> step(consumerId, providerId, capability, mode, click == 1 ? -1 : 1)));
-            y += 20;
+            // Why the rule is, or is not, taking effect: the same status the 1.21 screen showed under each switch.
+            var row = ruleRow("rules", consumerId, providerId, capability);
+            if (mode != RuleMode.DISABLED && row != null && row.has("runtime") && row.get("runtime").isJsonObject()) {
+                var runtime = row.getAsJsonObject("runtime");
+                var reason = font.split(runtimeText(runtime), WIDTH - 24);
+                int lineY = y + 18;
+                for (int i = 0; i < Math.min(2, reason.size()); i++) {
+                    graphics.drawString(font, reason.get(i), x, lineY, "published".equals(text(runtime, "code")) ? 0xFF7CDB7C : 0xFFFFC857, false);
+                    lineY += 9;
+                }
+            }
+            y += 36;
         }
+    }
+
+    private static Component runtimeText(JsonObject runtime) {
+        String prefix = "ae2federation.ui.domain.runtime.";
+        String code = text(runtime, "code");
+        if (code.equals("operation_missing")) {
+            return Component.translatable(prefix + code, Component.translatable(prefix + "operation." + text(runtime, "operation")));
+        }
+        var result = Component.translatable(prefix + code);
+        String backend = text(runtime, "backend");
+        if (!backend.isEmpty()) {
+            result.append(" ").append(Component.translatable(prefix + "backend_reason", Component.translatable(prefix + "backend." + backend)));
+        }
+        String storage = text(runtime, "storage");
+        if (!storage.isEmpty()) {
+            result.append(" ").append(Component.translatable(prefix + "storage_reason", Component.translatable(prefix + "provenance." + storage)));
+        }
+        return result;
     }
 
     private void step(String consumerId, String providerId, PolicyCapability capability, RuleMode current, int direction) {

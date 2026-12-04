@@ -56,6 +56,20 @@ public final class FederationConsole {
                         .executes(context -> ports(context.getSource(), BlockPosArgument.getLoadedBlockPos(context, "pos")))))
                 .then(Commands.literal("identity").then(Commands.argument("pos", BlockPosArgument.blockPos())
                         .executes(context -> identity(context.getSource(), BlockPosArgument.getLoadedBlockPos(context, "pos")))))
+                .then(Commands.literal("share").then(Commands.argument("consumer", BlockPosArgument.blockPos())
+                        .then(Commands.argument("provider", BlockPosArgument.blockPos())
+                                .then(Commands.argument("capability", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                        .then(Commands.argument("mode", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                                .executes(context -> share(context.getSource(),
+                                                        BlockPosArgument.getLoadedBlockPos(context, "consumer"),
+                                                        BlockPosArgument.getLoadedBlockPos(context, "provider"),
+                                                        com.mojang.brigadier.arguments.StringArgumentType.getString(context, "capability"),
+                                                        com.mojang.brigadier.arguments.StringArgumentType.getString(context, "mode"))))))))
+                .then(Commands.literal("status").then(Commands.argument("consumer", BlockPosArgument.blockPos())
+                        .then(Commands.argument("provider", BlockPosArgument.blockPos())
+                                .executes(context -> pairStatus(context.getSource(),
+                                        BlockPosArgument.getLoadedBlockPos(context, "consumer"),
+                                        BlockPosArgument.getLoadedBlockPos(context, "provider"))))))
                 .then(Commands.literal("show").executes(context -> act(context, null, false)))
                 .then(Commands.literal("close").executes(FederationConsole::close))
                 .then(Commands.literal("toggle").executes(context -> act(context, FederationDomainPolicySession::toggleEnabled, true)))
@@ -143,10 +157,103 @@ public final class FederationConsole {
             }
             var grid = node.getGrid();
             var settlement = grid.getService(space.controlnet.ae2federation.identity.NetworkIdentityService.class).settlement();
+            var energy = grid.getEnergyService();
             source.sendSuccess(() -> Component.literal("Grid of " + grid.size() + " node(s): identity " + settlement.status()
-                    + settlement.networkId().map(id -> " " + id.value()).orElse("")), false);
+                    + settlement.networkId().map(id -> " " + id.value()).orElse("")
+                    + ", energy " + Math.round(energy.getStoredPower()) + "/" + Math.round(energy.getMaxStoredPower())), false);
         }
         return seen.size();
+    }
+
+    private static java.util.Optional<space.controlnet.ae2federation.identity.NetworkId> networkIdAt(
+            net.minecraft.server.level.ServerLevel level, BlockPos position) {
+        var host = appeng.api.networking.GridHelper.getNodeHost(level, position);
+        if (host == null) {
+            return java.util.Optional.empty();
+        }
+        for (var face : net.minecraft.core.Direction.values()) {
+            var node = host.getGridNode(face);
+            if (node != null) {
+                return node.getGrid().getService(space.controlnet.ae2federation.identity.NetworkIdentityService.class)
+                        .settlement().networkId();
+            }
+        }
+        return java.util.Optional.empty();
+    }
+
+    /** Sets one rule the way the screen does, from the server console: {@code share <consumer pos> <provider pos> storage|crafting|me_power off|on|reexport}. */
+    private static int share(CommandSourceStack source, BlockPos consumerPos, BlockPos providerPos, String capabilityName, String modeName) {
+        var level = source.getLevel();
+        var consumer = networkIdAt(level, consumerPos);
+        var provider = networkIdAt(level, providerPos);
+        if (consumer.isEmpty() || provider.isEmpty()) {
+            source.sendFailure(Component.literal("A network there has no settled identity yet (consumer " + consumer.isPresent()
+                    + ", provider " + provider.isPresent() + ")."));
+            return 0;
+        }
+        space.controlnet.ae2federation.policy.PolicyCapability capability;
+        try {
+            capability = space.controlnet.ae2federation.policy.PolicyCapability.valueOf(capabilityName.toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal("Capability is storage, crafting or me_power."));
+            return 0;
+        }
+        var mode = switch (modeName) {
+            case "off" -> space.controlnet.ae2federation.policy.RuleMode.DISABLED;
+            case "on" -> space.controlnet.ae2federation.policy.RuleMode.ENABLED;
+            case "reexport" -> space.controlnet.ae2federation.policy.RuleMode.REEXPORT;
+            default -> null;
+        };
+        if (mode == null) {
+            source.sendFailure(Component.literal("Mode is off, on or reexport."));
+            return 0;
+        }
+        var key = new space.controlnet.ae2federation.policy.PolicyKey(consumer.get(), provider.get(), capability);
+        var service = space.controlnet.ae2federation.policy.PolicyService.get(level);
+        var base = service.configured(key).map(record -> record.rule()).orElseGet(() -> switch (capability) {
+            case STORAGE -> space.controlnet.ae2federation.policy.PolicyRule.storageDefaults();
+            case CRAFTING -> space.controlnet.ae2federation.policy.PolicyRule.enabled(
+                    java.util.Set.of(space.controlnet.ae2federation.policy.PolicyOperation.REQUEST));
+            case ME_POWER -> space.controlnet.ae2federation.policy.PolicyRule.enabled(
+                    java.util.Set.of(space.controlnet.ae2federation.policy.PolicyOperation.SUPPLY));
+        });
+        var result = service.editAll(java.util.List.of(new space.controlnet.ae2federation.policy.PolicyEdit(key,
+                service.revision(key), base.withMode(mode))));
+        source.sendSuccess(() -> Component.literal(capability + " " + modeName + " for "
+                + consumer.get().value().toString().substring(0, 6) + " <- " + provider.get().value().toString().substring(0, 6)
+                + ": " + result.getClass().getSimpleName()), false);
+        return 1;
+    }
+
+    /** What all three backends say about the pair's rules right now, for finding out why a rule that is on does nothing. */
+    private static int pairStatus(CommandSourceStack source, BlockPos consumerPos, BlockPos providerPos) {
+        var level = source.getLevel();
+        var consumer = networkIdAt(level, consumerPos);
+        var provider = networkIdAt(level, providerPos);
+        if (consumer.isEmpty() || provider.isEmpty()) {
+            source.sendFailure(Component.literal("A network there has no settled identity yet."));
+            return 0;
+        }
+        var service = space.controlnet.ae2federation.policy.PolicyService.get(level);
+        for (var capability : space.controlnet.ae2federation.policy.PolicyCapability.values()) {
+            var key = new space.controlnet.ae2federation.policy.PolicyKey(consumer.get(), provider.get(), capability);
+            var mode = service.configured(key).map(record -> space.controlnet.ae2federation.policy.RuleMode.of(record.rule()))
+                    .orElse(space.controlnet.ae2federation.policy.RuleMode.DISABLED);
+            String detail = switch (capability) {
+                case STORAGE -> space.controlnet.ae2federation.storage.mount.StorageMountService.status(level, key)
+                        .map(status -> "inEffect=" + status.inEffect() + " reason=" + status.reason().map(Enum::name).orElse("-")
+                                + " source=" + status.source().map(Enum::name).orElse("-") + " skipped=" + status.skippedSources())
+                        .orElse("no storage status yet");
+                case CRAFTING -> space.controlnet.ae2federation.crafting.projection.CraftingProjectionService.status(level, key)
+                        .map(status -> "patterns=" + status.patterns() + " reason=" + status.reason().map(Enum::name).orElse("-"))
+                        .orElse("no crafting status yet");
+                case ME_POWER -> "shares=" + space.controlnet.ae2federation.energy.EnergySharingService.shares(level, key)
+                        + " reason=" + space.controlnet.ae2federation.energy.EnergySharingService.lastDiagnostic(level, key)
+                        .map(diagnostic -> diagnostic.reason().name()).orElse("-");
+            };
+            source.sendSuccess(() -> Component.literal(" " + capability + ": " + mode + ", " + detail), false);
+        }
+        return 3;
     }
 
     private static int open(CommandSourceStack source, BlockPos position) throws CommandSyntaxException {

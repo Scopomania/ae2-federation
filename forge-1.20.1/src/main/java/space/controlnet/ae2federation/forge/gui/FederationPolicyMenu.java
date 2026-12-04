@@ -50,16 +50,13 @@ public final class FederationPolicyMenu extends AbstractContainerMenu {
         var player = session.player();
         String json = session.workspaceChoices();
         String statusText = session.statusText().getString();
-        String mappingText = session.mappingStatusText().getString();
         String powerText = session.powerGauge();
-        String overviewText = session.networkOverviewText();
-        String combined = json + "\u0000" + statusText + "\u0000" + mappingText + "\u0000" + powerText + "\u0000" + overviewText;
+        String combined = json + "\u0000" + statusText + "\u0000" + powerText;
         if (!force && combined.equals(lastSent)) {
             return;
         }
         lastSent = combined;
-        FederationNetwork.sendToPlayer(player, new PolicyViewPayload(containerId, json, statusText + "\n" + mappingText,
-                powerText, overviewText));
+        FederationNetwork.sendToPlayer(player, new PolicyViewPayload(containerId, json, statusText, powerText, ""));
     }
 
     /** A click from the screen. Each kind is one session action, and the session checks it against the live Domain. */
