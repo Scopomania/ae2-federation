@@ -45,6 +45,19 @@ set_prop rcon.password "$RCON_PASSWORD"
 set_prop broadcast-rcon-to-ops false
 set_prop online-mode false
 
+# The smoke world has no FE source, and a domain without FE stops (the guide: no storage, crafting or ME power is shared). Sharing is
+# what this test checks, so the world's server config turns the requirement off; AE2F_REQUIRE_POWER=1 keeps the real requirement.
+CONFIG_DIR="$RUN_DIR/world/serverconfig"
+CONFIG="$CONFIG_DIR/ae2federation-server.toml"
+mkdir -p "$CONFIG_DIR"
+if [ "${AE2F_REQUIRE_POWER:-0}" = 1 ]; then power=true; else power=false; fi
+if [ -f "$CONFIG" ] && grep -q 'requireOperatingPower' "$CONFIG"; then
+    sed -i "s|requireOperatingPower *=.*|requireOperatingPower = $power|" "$CONFIG"
+else
+    printf '[power]\n\trequireOperatingPower = %s\n' "$power" > "$CONFIG"
+fi
+echo "requireOperatingPower = $power"
+
 # Stdin is closed on purpose: the console just ends, and the server runs until RCON tells it to stop.
 timeout 900 "${GRADLE[@]}" < /dev/null > "$LOG" 2>&1 &
 server=$!
